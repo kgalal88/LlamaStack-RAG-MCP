@@ -52,12 +52,12 @@ class AskResponse(BaseModel):
     response: str
 
 
-class WeatherRequest(BaseModel):
+class MCPRequest(BaseModel):
     prompt: str = Field(..., min_length=1, description="Text prompt to send to the model")
     model: str = Field(default="vllm/Qwen/Qwen3-4B", description="Model ID to invoke")
 
 
-class WeatherResponse(BaseModel):
+class MCPResponse(BaseModel):
     model: str
     response: str
 
@@ -97,8 +97,8 @@ async def ask_question(payload: AskRequest) -> AskResponse:
         raise HTTPException(status_code=502, detail=f"Model request failed: {exc}") from exc
 
 
-@app.post("/ask_weather", response_model=WeatherResponse)
-async def get_weather_info(payload: WeatherRequest) -> WeatherResponse:
+@app.post("/ask_mcp", response_model=MCPResponse)
+async def get_mcp(payload: MCPRequest) -> MCPResponse:
     tools = [{
         "type": "function",
         "name": "get_weather",
@@ -120,47 +120,13 @@ async def get_weather_info(payload: WeatherRequest) -> WeatherResponse:
             tools=tools,
         )
 
-        # Step 2: Extract function call outputs
-        function_outputs = []
-        for item in getattr(initial_response, "output", []):
-            if item.type == "function_call":
-                args = json.loads(item.arguments)
-                location = args.get("location", "")
-                tool_result = mock_get_weather(location)
-
-                function_outputs.append({
-                    "type": "function_call_output",
-                    "call_id": item.call_id,
-                    "output": tool_result,
-                })
-
-        # Step 3: Pass FULL conversation history back to the model
-        if function_outputs:
-            conversation_input = [
-                {"role": "user", "content": payload.prompt},
-            ]
-            
-            # Append output items from the initial response
-            for item in getattr(initial_response, "output", []):
-                conversation_input.append(item)
-                
-            # Append function execution results
-            conversation_input.extend(function_outputs)
-
-            final_response = client.responses.create(
-                model=payload.model,
-                input=conversation_input,
-                tools=tools,
-            )
-            return WeatherResponse(model=payload.model, response=final_response.output_text)
-
-        return WeatherResponse(model=payload.model, response=initial_response.output_text)
+        return MCPResponse(model=payload.model, response=initial_response.output_text)
 
     except Exception as exc:  # pragma: no cover
         raise HTTPException(status_code=502, detail=f"Weather request failed: {exc}") from exc
 
-@app.post("/ask_mcp", response_model=WeatherResponse)
-async def get_mcp(payload: WeatherRequest) -> WeatherResponse:
+@app.post("/ask_mcp", response_model=MCPResponse)
+async def get_mcp(payload: MCPRequest) -> MCPResponse:
     tools = [{
         "type": "mcp",
         "server_url": MCP_SERVER_URL,
@@ -175,44 +141,10 @@ async def get_mcp(payload: WeatherRequest) -> WeatherResponse:
             tools=tools,
         )
 
-        # Step 2: Extract function call outputs
-        function_outputs = []
-        for item in getattr(initial_response, "output", []):
-            if item.type == "function_call":
-                args = json.loads(item.arguments)
-                location = args.get("location", "")
-                tool_result = mock_get_weather(location)
-
-                function_outputs.append({
-                    "type": "function_call_output",
-                    "call_id": item.call_id,
-                    "output": tool_result,
-                })
-
-        # Step 3: Pass FULL conversation history back to the model
-        if function_outputs:
-            conversation_input = [
-                {"role": "user", "content": payload.prompt},
-            ]
-            
-            # Append output items from the initial response
-            for item in getattr(initial_response, "output", []):
-                conversation_input.append(item)
-                
-            # Append function execution results
-            conversation_input.extend(function_outputs)
-
-            final_response = client.responses.create(
-                model=payload.model,
-                input=conversation_input,
-                tools=tools,
-            )
-            return WeatherResponse(model=payload.model, response=final_response.output_text)
-
-        return WeatherResponse(model=payload.model, response=initial_response.output_text)
+        return MCPResponse(model=payload.model, response=initial_response.output_text)
 
     except Exception as exc:  # pragma: no cover
-        raise HTTPException(status_code=502, detail=f"Weather request failed: {exc}") from exc
-    
+        raise HTTPException(status_code=502, detail=f"MCP request failed: {exc}") from exc
+
 if __name__ == "__main__":
     uvicorn.run("app:app", host="0.0.0.0", port=PORT, reload=RELOAD)
