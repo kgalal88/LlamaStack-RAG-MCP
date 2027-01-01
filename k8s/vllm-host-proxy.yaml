@@ -10,7 +10,7 @@ spec:
       - name: kserve-container
         image: alpine/socat:latest
         command: ["socat"]
-        args: ["TCP-LISTEN:8080,fork,reuseaddr", "TCP:172.25.128.1:8000"]
+        args: ["TCP-LISTEN:8080,fork,reuseaddr", "TCP:172.25.0.1:8000"]
         ports:
           - containerPort: 8080
             name: h2c
@@ -27,7 +27,6 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: vllm-host-proxy-route
-  namespace: kserve
   annotations:
     haproxy.router.openshift.io/timeout: 10m
 spec:

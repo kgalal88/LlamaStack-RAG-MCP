@@ -1,6 +1,10 @@
+FROM quay.io/openshift/origin-cli:4.18 AS openshift-cli
+
 FROM python:3.12-slim
 
 WORKDIR /app
+
+COPY --from=openshift-cli /usr/bin/oc /usr/local/bin/oc
 
 ENV LLAMA_STACK_BASE_URL=http://localhost:8321/v1 \
     LLAMA_STACK_API_KEY=fake \

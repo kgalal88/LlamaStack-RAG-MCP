@@ -1,0 +1,281 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llmd-custom-masker
+data:
+  custom_masker.py: |
+    import re
+    import litellm
+    from litellm.integrations.custom_logger import CustomLogger
+
+    class RegexMasker(CustomLogger):
+        def __init__(self):
+            super().__init__()
+            # Unified regex rules
+            self.patterns = [
+                # User IDs: Matches U01, U001, U002, U1234, u999, etc.
+                (r"\b[uU]\d+\b", "<USER_ID>"),
+                # AWS Access Key IDs
+                (r"(?i)\bAKIA[0-9A-Z]{16}\b", "*****"),
+                # AWS Secrets & 40-character tokens with slashes/pluses
+                (r"\bwJalrXUtnFEMI[A-Za-z0-9/+=]+\b", "*****"),
+                (r"(?i)\b[a-zA-Z0-9/+=]{40}\b", "*****"),
+                # Social Security Numbers
+                (r"\b\d{3}-\d{2}-\d{4}\b", "<SSN>"),
+                # Email addresses
+                (r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", "<EMAIL>")
+            ]
+
+        def _mask(self, text: str) -> str:
+            if not text or not isinstance(text, str):
+                return text
+            for pattern, replacement in self.patterns:
+                text = re.sub(pattern, replacement, text)
+            return text
+
+        def _mask_nested(self, obj):
+            """Recursively mask strings inside dicts, lists, and objects"""
+            if isinstance(obj, str):
+                return self._mask(obj)
+            elif isinstance(obj, dict):
+                return {k: self._mask_nested(v) for k, v in obj.items()}
+            elif isinstance(obj, list):
+                return [self._mask_nested(item) for item in obj]
+            return obj
+
+        async def async_pre_call_hook(self, *args, **kwargs):
+            """Scans input prompts prior to routing to vLLM/KServe"""
+            try:
+                # Extract data reference
+                data = kwargs.get("data")
+                if data is None and args:
+                    for arg in args:
+                        if isinstance(arg, dict) and "messages" in arg:
+                            data = arg
+                            break
+
+                if isinstance(data, dict) and "messages" in data:
+                    if isinstance(data["messages"], list):
+                        for msg in data["messages"]:
+                            if isinstance(msg, dict) and "content" in msg:
+                                if isinstance(msg["content"], str):
+                                    msg["content"] = self._mask(msg["content"])
+                                elif isinstance(msg["content"], (list, dict)):
+                                    msg["content"] = self._mask_nested(msg["content"])
+                
+                # Explicitly update kwargs data payload if present
+                if "data" in kwargs and isinstance(kwargs["data"], dict):
+                    kwargs["data"] = data
+
+            except Exception as e:
+                print(f"[Pre-Call Masking Exception]: {e}", flush=True)
+
+            return data if data is not None else kwargs.get("data")
+
+        async def async_post_call_success_hook(self, *args, **kwargs):
+            """Scans completions, reasoning_content, and embedded <think> tags"""
+            try:
+                response_obj = kwargs.get("response_obj")
+                if response_obj is None and len(args) >= 3:
+                    response_obj = args[2]
+
+                if not response_obj:
+                    return response_obj
+
+                # Case 1: Response object is a dict
+                if isinstance(response_obj, dict):
+                    choices = response_obj.get("choices", [])
+                    for choice in choices:
+                        msg = choice.get("message", {})
+                        if isinstance(msg, dict):
+                            if "content" in msg and msg["content"]:
+                                msg["content"] = self._mask_nested(msg["content"])
+                            if "reasoning_content" in msg and msg["reasoning_content"]:
+                                msg["reasoning_content"] = self._mask_nested(msg["reasoning_content"])
+                            if "provider_specific_fields" in msg:
+                                msg["provider_specific_fields"] = self._mask_nested(msg["provider_specific_fields"])
+
+                # Case 2: Response object is a Pydantic / LiteLLM object
+                elif hasattr(response_obj, "choices") and response_obj.choices:
+                    for choice in response_obj.choices:
+                        if hasattr(choice, "message"):
+                            msg = choice.message
+                            
+                            # Mask main content string
+                            if hasattr(msg, "content") and msg.content:
+                                if isinstance(msg.content, str):
+                                    msg.content = self._mask(msg.content)
+                                elif isinstance(msg.content, (list, dict)):
+                                    msg.content = self._mask_nested(msg.content)
+
+                            # Mask reasoning_content attribute
+                            if hasattr(msg, "reasoning_content") and msg.reasoning_content:
+                                if isinstance(msg.reasoning_content, str):
+                                    msg.reasoning_content = self._mask(msg.reasoning_content)
+                                elif isinstance(msg.reasoning_content, (list, dict)):
+                                    msg.reasoning_content = self._mask_nested(msg.reasoning_content)
+
+                            # Mask provider_specific_fields dict (vLLM metadata)
+                            if hasattr(msg, "provider_specific_fields") and msg.provider_specific_fields:
+                                msg.provider_specific_fields = self._mask_nested(msg.provider_specific_fields)
+
+            except Exception as e:
+                print(f"[Post-Call Masking Exception]: {e}", flush=True)
+
+            return response_obj
+
+        async def async_post_call_streaming_hook(self, *args, **kwargs):
+            """Scans streaming chunk deltas if stream=True"""
+            try:
+                response_obj = kwargs.get("response_obj")
+                if response_obj is None and args:
+                    response_obj = args[-1]
+
+                if not response_obj:
+                    return response_obj
+
+                if hasattr(response_obj, "choices") and response_obj.choices:
+                    for choice in response_obj.choices:
+                        if hasattr(choice, "delta"):
+                            delta = choice.delta
+                            if hasattr(delta, "content") and delta.content:
+                                if isinstance(delta.content, str):
+                                    delta.content = self._mask(delta.content)
+                                elif isinstance(delta.content, (list, dict)):
+                                    delta.content = self._mask_nested(delta.content)
+                            if hasattr(delta, "reasoning_content") and delta.reasoning_content:
+                                if isinstance(delta.reasoning_content, str):
+                                    delta.reasoning_content = self._mask(delta.reasoning_content)
+                                elif isinstance(delta.reasoning_content, (list, dict)):
+                                    delta.reasoning_content = self._mask_nested(delta.reasoning_content)
+            except Exception as e:
+                print(f"[Streaming Masking Exception]: {e}", flush=True)
+
+            return response_obj
+
+    proxy_handler_instance = RegexMasker()
+
+    if proxy_handler_instance not in litellm.callbacks:
+        litellm.callbacks.append(proxy_handler_instance)
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llmd-config
+data:
+  config.yaml: |
+    general_settings:
+      no_auth: true
+      allow_user_api_keys: false
+      set_verbose: true
+
+    litellm_settings:
+      callbacks: ["custom_masker.proxy_handler_instance"]
+
+    model_list:
+      # --- Model 1: Qwen3 1.7B ---
+      - model_name: qwen3-1.7b
+        litellm_params:
+          model: ollama/qwen3:1.7b
+          api_base: "http://vllm-qwen3-1-7b-predictor.kserve.svc.cluster.local"
+          api_key: "NULL"
+          request_timeout: 300
+
+      # --- Model 2: Qwen3 4B ---
+      - model_name: qwen3-4b
+        litellm_params:
+          model: huggingface/Qwen/Qwen3-4B
+          api_base: "http://vllm-host-proxy-predictor.kserve.svc.cluster.local"
+          api_key: "NULL"
+          request_timeout: 300
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-d-router
+  labels:
+    app: llm-d-router
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: llm-d-router
+  template:
+    metadata:
+      labels:
+        app: llm-d-router
+    spec:
+      containers:
+        - name: litellm
+          image: ghcr.io/berriai/litellm:main-latest
+          imagePullPolicy: Always
+          args:
+            - "--config"
+            - "/app/config.yaml"
+            - "--port"
+            - "4000"
+            - "--detailed_debug"
+          ports:
+            - containerPort: 4000
+              name: http
+          env:
+            #- name: LITELLM_MASTER_KEY
+            #  value: "sk-1234"
+            - name: LITELLM_DANGEROUSLY_PERMIT_WEAK_OR_UNSET_MASTER_KEY
+              value: "true"
+            - name: DISABLE_DATABASE
+              value: "true"
+            - name: PYTHONPATH
+              value: "/app"
+          volumeMounts:
+            - name: config-volume
+              mountPath: /app/config.yaml
+              subPath: config.yaml
+            - name: custom-masker-volume
+              mountPath: /app/custom_masker.py
+              subPath: custom_masker.py
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+      volumes:
+        - name: config-volume
+          configMap:
+            name: llmd-config
+        - name: custom-masker-volume
+          configMap:
+            name: llmd-custom-masker
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-d-service
+  labels:
+    app: llm-d-router
+spec:
+  type: ClusterIP
+  selector:
+    app: llm-d-router
+  ports:
+    - name: http
+      port: 4000
+      targetPort: 4000
+      protocol: TCP
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: llm-d-route
+  annotations:
+    haproxy.router.openshift.io/timeout: 10m
+  labels:
+    app: llm-d-router
+spec:
+  to:
+    kind: Service
+    name: llm-d-service
+  port:
+    targetPort: 4000

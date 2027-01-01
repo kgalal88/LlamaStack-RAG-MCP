@@ -1,0 +1,33 @@
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: vllm-qwen3-1-7b
+  annotations:
+    serving.kserve.io/deploymentMode: RawDeployment
+spec:
+  predictor:
+    minReplicas: 1
+    model:
+      modelFormat:
+        name: vllm
+      runtime: vllm-qwen3-1-7b-runtime
+      resources:
+        limits:
+          cpu: "6"
+          memory: 6Gi
+        requests:
+          cpu: "3"
+          memory: 3Gi
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: vllm-qwen3-1-7b-route
+  annotations:
+    haproxy.router.openshift.io/timeout: 10m
+spec:
+  to:
+    kind: Service
+    name: vllm-qwen3-1-7b-predictor
+  port:
+    targetPort: 8080

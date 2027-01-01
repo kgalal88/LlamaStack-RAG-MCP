@@ -1,3 +1,54 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llama-proxy-kubeconfig
+data:
+  config: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+    - name: in-cluster
+      cluster:
+        certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        server: https://kubernetes.default.svc
+    users:
+    - name: service-account
+      user:
+        tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    contexts:
+    - name: in-cluster
+      context:
+        cluster: in-cluster
+        user: service-account
+    current-context: in-cluster
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: llama-proxy-app
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: llama-proxy-list-pods
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: llama-proxy-list-pods
+subjects:
+- kind: ServiceAccount
+  name: llama-proxy-app
+  namespace: my-project
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: llama-proxy-list-pods
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,11 +65,12 @@ spec:
       labels:
         app: llama-proxy-app
     spec:
+      serviceAccountName: llama-proxy-app
       containers:
       - name: llama-proxy-app
         # Update this image path if pushing to internal registry or Docker Hub
-        image: image-registry.openshift-image-registry.svc:5000/my-project/llama-rag-mcp:latest2
-        imagePullPolicy: IfNotPresent
+        image: image-registry.openshift-image-registry.svc:5000/my-project/llama-rag-mcp:latest
+        imagePullPolicy: Always
         ports:
         - containerPort: 8001
           name: http
@@ -36,6 +88,12 @@ spec:
           value: "8001"
         - name: UVICORN_RELOAD
           value: "false"
+        - name: KUBECONFIG
+          value: "/etc/oc/config"
+        volumeMounts:
+        - name: kubeconfig
+          mountPath: /etc/oc
+          readOnly: true
         resources:
           requests:
             memory: "512Mi"
@@ -43,6 +101,13 @@ spec:
           limits:
             memory: "1Gi"
             cpu: "1"
+      volumes:
+      - name: kubeconfig
+        configMap:
+          name: llama-proxy-kubeconfig
+          items:
+          - key: config
+            path: config
 ---
 apiVersion: v1
 kind: Service

@@ -26,3 +26,10 @@ Useful endpoints:
 - `GET /models`
 - `POST /ask`
 - `POST /ask_weather`
+- `POST /get_pods` (the function call accepts a namespace and runs `oc get pods --namespace <namespace>`)
+
+The API image includes the OpenShift CLI. The `k8s/llama-proxy-app.yaml` manifest
+configures an in-cluster context and grants its service account cluster-wide
+`get`/`list` access to pods. Include the target namespace in the `/get_pods`
+prompt. Rebuild and push the image, then reapply the manifest after changing
+either the image or its permissions.

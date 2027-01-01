@@ -1,12 +1,12 @@
 docker run --rm --gpus all nvidia/cuda:12.1.0-base-ubuntu22.04 nvidia-smi
 
-export HF_TOKEN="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"
+export HF_TOKEN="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"
 
 docker run --rm \
     --name vllm-qwen3-4B \
     --gpus all \
     -p 8000:8000 \
-    -v ~/.cache/huggingface2:/root/.cache/huggingface \
+    -v ~/.cache/huggingface:/root/.cache/huggingface \
     -e HF_TOKEN=$HF_TOKEN \
     -e VLLM_USE_V2_MODEL_RUNNER=0 \
     --ipc=host \
@@ -27,6 +27,7 @@ docker run -d \
   -e INFERENCE_PROVIDER=vllm \
   -e VLLM_URL=http://host.docker.internal:8000/v1 \
   ogxai/distribution-starter
+  
 
 python3 -m pip install --upgrade openai
 
@@ -50,9 +51,9 @@ oc get route default-route -n openshift-image-registry
 docker login -u developer -p $(oc whoami -t) default-route-openshift-image-registry.apps-crc.testing
 
 
-docker build -t llama-rag-mcp:latest2 .
-docker tag llama-rag-mcp:latest default-route-openshift-image-registry.apps-crc.testing/my-project/llama-rag-mcp:latest2
-docker push default-route-openshift-image-registry.apps-crc.testing/my-project/llama-rag-mcp:latest2
+docker build -t llama-rag-mcp:latest .
+docker tag llama-rag-mcp:latest default-route-openshift-image-registry.apps-crc.testing/my-project/llama-rag-mcp:latest
+docker push default-route-openshift-image-registry.apps-crc.testing/my-project/llama-rag-mcp:latest
 oc -n my-project apply -f D:\materials\RHOCP\ai\llama-stack\k8s\llama-proxy-app.yaml
 
 docker build -t chat-mcp-server:latest .
@@ -71,7 +72,7 @@ oc patch configmap/inferenceservice-config -n kserve --type merge -p "{\"data\":
 oc delete mutatingwebhookconfiguration inferenceservice.kserve-webhook-server.defaulter
 oc delete validatingwebhookconfiguration inferenceservice.kserve-webhook-server.validator
 
-oc  -n kserve apply -f D:\materials\RHOCP\ai\llama-stack\k8s\vllm-host-proxy.yaml
+oc -n kserve apply -f D:\materials\RHOCP\ai\llama-stack\k8s\vllm-host-proxy.yaml
 
 
 --------------
@@ -79,6 +80,26 @@ oc  -n kserve apply -f D:\materials\RHOCP\ai\llama-stack\k8s\vllm-host-proxy.yam
 oc -n kserve apply -f ai\llama-stack\k8s\vllm-qwen3-runtime.yaml
 oc -n kserve apply -f ai\llama-stack\k8s\vllm-qwen3-isvc.yaml
 
-oc -n kserve apply -f ai\llama-stack\k8s\vllm-qwen3-runtime-3b.yaml
-oc -n kserve apply -f ai\llama-stack\k8s\vllm-qwen3-isvc-3b.yaml
+oc -n kserve apply -f D:\materials\RHOCP\ai\llama-stack\k8s\llmd-router.yaml
+oc rollout restart deployment/llm-d-router -n kserve
+
+
+-------------------
+oc delete pod -n openshift-multus --field-selector spec.nodeName=crc
+
+--------------
+
+curl -k -u kubeadmin:sha256~GKONHFjh3NV9KsZNabUgJxy46gB6dkp4RaK1p_eLi4A https://default-route-openshift-image-registry.apps-crc.testing/v2/_catalog
+
+
+
+oc create namespace argo
+oc apply --server-side -n argo -f "https://github.com/argoproj/argo-workflows/releases/download/v4.1.3/quick-start-minimal.yaml"
+start /B oc -n argo port-forward service/argo-server 2746:2746
+start /B oc port-forward service/minio 9001:9001 -n argo
+taskkill /IM oc.exe /F
+
+oc -n argo apply -f ai\llama-stack\k8s\argo-wf.yaml
+
+
 

@@ -18,7 +18,7 @@ spec:
       - name: mcp-server
         # Update this image path if pushing to internal registry or Docker Hub
         image: image-registry.openshift-image-registry.svc:5000/my-project/chat-mcp-server:latest
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: Always
         ports:
         - containerPort: 8081
           name: http

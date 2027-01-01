@@ -1,8 +1,9 @@
 apiVersion: serving.kserve.io/v1alpha1
 kind: ServingRuntime
 metadata:
-  name: vllm-qwen3-runtime-3b
-  namespace: kserve
+  name: vllm-qwen3-1-7b-runtime
+  labels:
+    app: vllm-qwen3-1-7b
 spec:
   supportedModelFormats:
     - name: vllm
@@ -13,7 +14,7 @@ spec:
       image: ollama/ollama:latest
       command: ["/bin/sh", "-c"]
       args:
-        - "ollama serve & sleep 3 && ollama pull qwen2.5:3b && wait"
+        - "ollama serve & sleep 3 && ollama pull qwen3:1.7b && wait"
       env:
         - name: HOME
           value: "/tmp"
